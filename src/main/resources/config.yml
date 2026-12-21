@@ -5,8 +5,8 @@ alerts:
 
 checks:
   reach:
-    enabled: true
-    # Conservative base distance to nearest point of target hitbox.
+    enabled: false
+    # Disabled when GrimAC is installed; its packet-aware checks provide detection.
     # A small ping allowance is added automatically.
     base-distance: 3.15
   autoclicker:
