@@ -329,7 +329,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
             RotationSample rotation = rotationSamples.get(attacker.getUniqueId());
             if (rotation != null && now - rotation.time <= 180L) {
                 Location eye = attacker.getEyeLocation();
-                Vector toTarget = victim.getBoundingBox().getCenter().toVector().subtract(eye.toVector());
+                Vector toTarget = victim.getBoundingBox().getCenter().subtract(eye.toVector());
                 if (toTarget.lengthSquared() > 0.0001) {
                     double aimAngle = Math.toDegrees(eye.getDirection().angle(toTarget));
                     double snap = Math.hypot(rotation.yawDelta, rotation.pitchDelta);
