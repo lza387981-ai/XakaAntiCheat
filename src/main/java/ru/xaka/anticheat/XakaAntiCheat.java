@@ -124,6 +124,9 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
             }
             inv.setItem(slot++, head);
         }
+        if (following.containsKey(viewer.getUniqueId())) {
+            inv.setItem(45, item(Material.REDSTONE, "&cПрекратить слежку", List.of("&7Вернуться в прежний режим и место."), "stop"));
+        }
         inv.setItem(49, item(Material.BARRIER, "&cЗакрыть меню", null, null));
         viewer.openInventory(inv);
     }
@@ -176,6 +179,12 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
             event.setCancelled(true);
             ItemStack clicked = event.getCurrentItem();
             if (clicked == null || !clicked.hasItemMeta()) return;
+            String action = clicked.getItemMeta().getPersistentDataContainer().get(actionKey, PersistentDataType.STRING);
+            if ("stop".equals(action)) {
+                stopFollowing(player, true);
+                player.closeInventory();
+                return;
+            }
             String id = clicked.getItemMeta().getPersistentDataContainer().get(caseKey, PersistentDataType.STRING);
             if (id != null) openCase(player, UUID.fromString(id));
         } else if (top.getHolder() instanceof CaseHolder holder) {
@@ -214,7 +223,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         moderator.setGameMode(GameMode.SPECTATOR);
         moderator.setSpectatorTarget(target);
         moderator.sendMessage(color("&aСлежка за &f" + target.getName()
-                + "&a начата. Для остановки: &e/ac stop"));
+                + "&a начата. Открой &e/acList &aи нажми «Прекратить слежку» либо введи &e/ac stop&a."));
     }
 
     private void stopFollowing(Player moderator, boolean notify) {
