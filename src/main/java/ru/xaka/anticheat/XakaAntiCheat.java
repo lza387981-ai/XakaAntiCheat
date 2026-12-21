@@ -1,5 +1,10 @@
 package ru.xaka.anticheat;
 
+import ac.grim.grimac.api.GrimAPIProvider;
+import ac.grim.grimac.api.GrimAbstractAPI;
+import ac.grim.grimac.api.event.EventBus;
+import ac.grim.grimac.api.event.events.FlagEvent;
+import ac.grim.grimac.api.plugin.GrimPlugin;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.GameMode;
@@ -42,6 +47,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private boolean alertsEnabled = true;
     private File casesFile;
     private YamlConfiguration casesData;
+    private GrimPlugin grimPlugin;
 
     @Override
     public void onEnable() {
@@ -50,12 +56,40 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         caseKey = new NamespacedKey(this, "case_uuid");
         actionKey = new NamespacedKey(this, "action");
         Bukkit.getPluginManager().registerEvents(this, this);
-        getLogger().info("XakaAntiCheat enabled. Alerts require staff review; automatic bans are disabled.");
+        if (Bukkit.getPluginManager().isPluginEnabled("GrimAC")) {
+            try {
+                GrimAbstractAPI api = GrimAPIProvider.get();
+                EventBus bus = api.getEventBus();
+                grimPlugin = api.getGrimPlugin(this);
+                bus.get(FlagEvent.class).onFlagSupplier(grimPlugin, (user, check, verbose, cancelled) -> {
+                    UUID playerId = user.getUniqueId();
+                    String playerName = user.getName();
+                    String checkName = check.getCheckName();
+                    String details = verbose.get();
+                    double violations = check.getViolations();
+                    Bukkit.getScheduler().runTask(this, () -> flag(playerId, playerName, checkName,
+                            "GrimAC VL " + String.format(Locale.US, "%.1f", violations)
+                                    + (details.isBlank() ? "" : " | " + details)));
+                    return cancelled;
+                });
+                getLogger().info("GrimAC API connected: real detection flags are forwarded to /acList.");
+            } catch (Throwable error) {
+                grimPlugin = null;
+                getLogger().severe("Could not connect to GrimAC API: " + error.getMessage());
+            }
+        } else {
+            getLogger().warning("GrimAC not found. Install GrimAC beside XakaAntiCheat to enable full detection forwarding.");
+        }
+        getLogger().info("XakaAntiCheat enabled. No automatic bans or punishments.");
     }
 
     @Override
     public void onDisable() {
         saveCases();
+        if (grimPlugin != null && Bukkit.getPluginManager().isPluginEnabled("GrimAC")) {
+            try { GrimAPIProvider.get().getEventBus().unregisterAllListeners(grimPlugin); }
+            catch (Throwable ignored) { }
+        }
         for (UUID moderator : new ArrayList<>(following.keySet())) stopFollowing(Bukkit.getPlayer(moderator), false);
     }
 
@@ -313,15 +347,19 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     }
 
     private void flag(Player player, String reason, String detail) {
+        flag(player.getUniqueId(), player.getName(), reason, detail);
+    }
+
+    private void flag(UUID playerId, String playerName, String reason, String detail) {
         long now = System.currentTimeMillis();
         long cooldown = getConfig().getLong("alerts.minimum-alert-interval-seconds", 4) * 1000L;
-        Long previous = lastAlert.get(player.getUniqueId());
+        Long previous = lastAlert.get(playerId);
         if (previous != null && now - previous < cooldown) return;
-        lastAlert.put(player.getUniqueId(), now);
+        lastAlert.put(playerId, now);
 
-        AlertCase alert = cases.computeIfAbsent(player.getUniqueId(),
-                id -> new AlertCase(id, player.getName(), reason, now));
-        alert.playerName = player.getName();
+        AlertCase alert = cases.computeIfAbsent(playerId,
+                id -> new AlertCase(id, playerName, reason, now));
+        alert.playerName = playerName;
         alert.reason = reason;
         alert.detail = detail;
         alert.count++;
@@ -329,7 +367,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
 
         saveCases();
         if (alertsEnabled && getConfig().getBoolean("alerts.notify-staff", true)) {
-            String message = color("&8[&cXakaAC&8] &f" + player.getName()
+            String message = color("&8[&cXakaAC&8] &f" + playerName
                     + " &7подозрение: &c" + reason + " &8(" + alert.count + ")");
             for (Player staff : Bukkit.getOnlinePlayers()) {
                 if (staff.hasPermission("xakaac.mod")) staff.sendMessage(message);
