@@ -5,16 +5,15 @@ alerts:
 
 checks:
   reach:
-    enabled: false
-    # Disabled when GrimAC is installed; its packet-aware checks provide detection.
-    # A small ping allowance is added automatically.
+    enabled: true
+    # Built-in Paper hitbox-distance heuristic. Signals require moderator review.
     base-distance: 3.15
   autoclicker:
     enabled: false
-    # Reserved: Bukkit damage events cannot reliably measure raw click CPS.
+    # Paper hit events alone cannot reliably measure raw click CPS.
   movement:
     enabled: false
-    # Reserved: movement checks need per-tick physics/ping exemptions to avoid false flags.
+    # Disabled until robust physics and knockback exemptions are implemented.
 
 gui:
   title: "&8XakaAntiCheat &7| &fЖалобы"
