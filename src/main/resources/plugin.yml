@@ -12,7 +12,7 @@ commands:
   ac:
     description: XakaAntiCheat administration
     usage: /ac <reload|alerts>
-    permission: xakaac.admin
+    permission: xakaac.mod
 permissions:
   xakaac.admin:
     description: Full XakaAntiCheat administration
