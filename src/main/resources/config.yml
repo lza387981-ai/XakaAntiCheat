@@ -9,6 +9,10 @@ checks:
     base-distance: 3.15
 
   combat:
+    killaura:
+      enabled: true
+      # Conservative angle threshold; moderator review required.
+      max-view-angle-degrees: 82.0
     rapid-hits:
       enabled: false
       minimum-interval-ms: 85
