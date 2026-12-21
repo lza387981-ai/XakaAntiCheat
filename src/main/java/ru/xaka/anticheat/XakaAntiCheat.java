@@ -20,6 +20,9 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerAnimationEvent;
+import org.bukkit.event.player.PlayerVelocityEvent;
+import org.bukkit.util.Vector;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -39,6 +42,11 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private final Map<UUID, Long> lastAlert = new HashMap<>();
     private final Map<UUID, CombatSample> combatSamples = new HashMap<>();
     private final Map<UUID, MoveSample> moveSamples = new HashMap<>();
+    private final Map<UUID, Deque<Long>> swingSamples = new HashMap<>();
+    private final Map<UUID, RotationSample> rotationSamples = new HashMap<>();
+    private final Map<UUID, Integer> aimSnapCounts = new HashMap<>();
+    private final Map<UUID, Long> recentPlayerHits = new HashMap<>();
+    private final Map<UUID, Integer> lowKnockbackResponses = new HashMap<>();
     private NamespacedKey caseKey;
     private NamespacedKey actionKey;
     private boolean alertsEnabled = true;
@@ -52,7 +60,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         caseKey = new NamespacedKey(this, "case_uuid");
         actionKey = new NamespacedKey(this, "action");
         Bukkit.getPluginManager().registerEvents(this, this);
-        getLogger().info("Built-in Xaka detection engine enabled: conservative Reach check. No external anticheat required.");
+        getLogger().info("Built-in Xaka detection engine enabled: combat, movement and moderation heuristics. No external anticheat required.");
         getLogger().info("XakaAntiCheat enabled. No automatic bans or punishments.");
     }
 
@@ -258,6 +266,11 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         stopFollowing(quitter, false);
         combatSamples.remove(quitter.getUniqueId());
         moveSamples.remove(quitter.getUniqueId());
+        swingSamples.remove(quitter.getUniqueId());
+        rotationSamples.remove(quitter.getUniqueId());
+        aimSnapCounts.remove(quitter.getUniqueId());
+        recentPlayerHits.remove(quitter.getUniqueId());
+        lowKnockbackResponses.remove(quitter.getUniqueId());
         lastAlert.remove(quitter.getUniqueId());
         for (Map.Entry<UUID, FollowSession> entry : new ArrayList<>(following.entrySet())) {
             Player moderator = Bukkit.getPlayer(entry.getKey());
@@ -288,6 +301,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
             }
         }
         combatSamples.put(attacker.getUniqueId(), new CombatSample(now, victim.getUniqueId()));
+        recentPlayerHits.put(victim.getUniqueId(), now);
 
         // Conservative KillAura signal: flag only hits where the target is far outside
         // the attacker's visible direction. This is a review signal, not proof of cheating.
@@ -306,6 +320,31 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
                     flag(attacker, "KillAura",
                             String.format(Locale.US, "цель находилась под углом %.1f° от направления взгляда (порог %.1f°)",
                                     angle, maxAngle));
+                }
+            }
+        }
+
+        // Repeated fast camera snaps ending on the attacked target are a review signal.
+        if (getConfig().getBoolean("checks.combat.aimbot.enabled", true)) {
+            RotationSample rotation = rotationSamples.get(attacker.getUniqueId());
+            if (rotation != null && now - rotation.time <= 180L) {
+                Location eye = attacker.getEyeLocation();
+                Vector toTarget = victim.getBoundingBox().getCenter().toVector().subtract(eye.toVector());
+                if (toTarget.lengthSquared() > 0.0001) {
+                    double aimAngle = Math.toDegrees(eye.getDirection().angle(toTarget));
+                    double snap = Math.hypot(rotation.yawDelta, rotation.pitchDelta);
+                    if (snap >= getConfig().getDouble("checks.combat.aimbot.minimum-snap-degrees", 35.0)
+                            && aimAngle <= getConfig().getDouble("checks.combat.aimbot.maximum-target-angle-degrees", 2.5)) {
+                        int count = aimSnapCounts.merge(attacker.getUniqueId(), 1, Integer::sum);
+                        if (count >= getConfig().getInt("checks.combat.aimbot.required-snaps", 3)) {
+                            flag(attacker, "Aimbot", "повторные резкие доводки при атаке; угол до цели "
+                                    + String.format(Locale.US, "%.2f°", aimAngle));
+                            aimSnapCounts.put(attacker.getUniqueId(), 0);
+                        }
+                    } else {
+                        aimSnapCounts.compute(attacker.getUniqueId(),
+                                (id, count) -> count == null ? 0 : Math.max(0, count - 1));
+                    }
                 }
             }
         }
@@ -329,6 +368,79 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         }
     }
 
+
+    @EventHandler
+    public void onArmSwing(PlayerAnimationEvent event) {
+        Player player = event.getPlayer();
+        if (!getConfig().getBoolean("checks.autoclicker.enabled", true)) return;
+        long now = System.currentTimeMillis();
+        Deque<Long> swings = swingSamples.computeIfAbsent(player.getUniqueId(), id -> new ArrayDeque<>());
+        swings.addLast(now);
+        while (swings.size() > 25) swings.removeFirst();
+        if (swings.size() < 20) return;
+        long[] intervals = new long[swings.size() - 1];
+        Long previous = null;
+        int index = 0;
+        for (Long timestamp : swings) {
+            if (previous != null) intervals[index++] = timestamp - previous;
+            previous = timestamp;
+        }
+        double mean = Arrays.stream(intervals).average().orElse(0.0);
+        if (mean < 1.0) return;
+        double variance = 0.0;
+        for (long interval : intervals) variance += Math.pow(interval - mean, 2);
+        double deviation = Math.sqrt(variance / intervals.length);
+        double cps = 1000.0 / mean;
+        double coefficient = deviation / mean;
+        if (cps >= getConfig().getDouble("checks.autoclicker.minimum-cps", 8.0)
+                && cps <= getConfig().getDouble("checks.autoclicker.maximum-cps", 18.0)
+                && coefficient <= getConfig().getDouble("checks.autoclicker.maximum-interval-variation", 0.035)) {
+            flag(player, "AutoClicker", String.format(Locale.US,
+                    "ровный интервал взмахов: %.1f CPS, вариация %.3f", cps, coefficient));
+        }
+    }
+
+    @EventHandler
+    public void onVelocity(PlayerVelocityEvent event) {
+        Player player = event.getPlayer();
+        Long hitTime = recentPlayerHits.get(player.getUniqueId());
+        if (!getConfig().getBoolean("checks.combat.knockback.enabled", true)
+                || hitTime == null || System.currentTimeMillis() - hitTime > 350L) return;
+        Vector expected = event.getVelocity().clone();
+        double horizontalSpeed = Math.sqrt(expected.getX() * expected.getX() + expected.getZ() * expected.getZ());
+        if (horizontalSpeed < getConfig().getDouble("checks.combat.knockback.minimum-horizontal-velocity", 0.18)) return;
+        Location start = player.getLocation().clone();
+        UUID id = player.getUniqueId();
+        long sampledHit = hitTime;
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            Player online = Bukkit.getPlayer(id);
+            if (online == null || !online.isOnline() || !Objects.equals(recentPlayerHits.get(id), sampledHit)
+                    || !online.getWorld().equals(start.getWorld()) || online.isInsideVehicle()
+                    || online.isGliding() || online.isFlying() || online.isSwimming()
+                    || online.getGameMode() == GameMode.CREATIVE || online.getGameMode() == GameMode.SPECTATOR) return;
+            Vector direction = new Vector(expected.getX(), 0, expected.getZ()).normalize();
+            Vector displacement = online.getLocation().toVector().subtract(start.toVector());
+            double response = displacement.getX() * direction.getX() + displacement.getZ() * direction.getZ();
+            if (response < getConfig().getDouble("checks.combat.knockback.minimum-response-blocks", 0.12)) {
+                int count = lowKnockbackResponses.merge(id, 1, Integer::sum);
+                if (count >= getConfig().getInt("checks.combat.knockback.required-low-responses", 2)) {
+                    flag(online, "AntiKnockback", String.format(Locale.US,
+                            "слабая реакция на отбрасывание: %.3f блока по направлению импульса", response));
+                    lowKnockbackResponses.put(id, 0);
+                }
+            } else {
+                lowKnockbackResponses.put(id, 0);
+            }
+        }, 6L);
+    }
+
+    private static float normalizeAngle(float angle) {
+        angle %= 360.0f;
+        if (angle >= 180.0f) angle -= 360.0f;
+        if (angle < -180.0f) angle += 360.0f;
+        return angle;
+    }
+
     private static double clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
     }
@@ -341,8 +453,15 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onMove(PlayerMoveEvent event) {
-        if (!getConfig().getBoolean("checks.movement.enabled", true)) return;
         Player player = event.getPlayer();
+        if (event.getTo() != null) {
+            float yawDelta = Math.abs(normalizeAngle(event.getTo().getYaw() - event.getFrom().getYaw()));
+            float pitchDelta = Math.abs(event.getTo().getPitch() - event.getFrom().getPitch());
+            if (yawDelta > 0.01f || pitchDelta > 0.01f) {
+                rotationSamples.put(player.getUniqueId(), new RotationSample(System.currentTimeMillis(), yawDelta, pitchDelta));
+            }
+        }
+        if (!getConfig().getBoolean("checks.movement.enabled", true)) return;
         if (player.isInsideVehicle() || player.isFlying() || player.isGliding()
                 || player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) return;
         if (event.getTo() == null || event.getFrom().getWorld() != event.getTo().getWorld()) return;
@@ -464,6 +583,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private record FollowSession(GameMode gameMode, Location location) {}
     private record CombatSample(long lastHit, UUID lastTarget) {}
     private record MoveSample(long time, int hoverTicks) {}
+    private record RotationSample(long time, float yawDelta, float pitchDelta) {}
 
     private static final class ListHolder implements InventoryHolder {
         @Override public Inventory getInventory() { return null; }
