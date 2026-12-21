@@ -1,0 +1,24 @@
+name: XakaAntiCheat
+version: 1.0.0
+main: ru.xaka.anticheat.XakaAntiCheat
+api-version: '1.21'
+authors: [Xaka]
+description: Staff-reviewed cheat alerts and moderation tools for Paper.
+commands:
+  aclist:
+    description: Open the XakaAntiCheat alert list
+    usage: /acList
+    permission: xakaac.mod
+  ac:
+    description: XakaAntiCheat administration
+    usage: /ac <reload|alerts>
+    permission: xakaac.admin
+permissions:
+  xakaac.admin:
+    description: Full XakaAntiCheat administration
+    default: op
+    children:
+      xakaac.mod: true
+  xakaac.mod:
+    description: View alerts, spectate suspects and close cases
+    default: op
