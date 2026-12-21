@@ -289,6 +289,27 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         }
         combatSamples.put(attacker.getUniqueId(), new CombatSample(now, victim.getUniqueId()));
 
+        // Conservative KillAura signal: flag only hits where the target is far outside
+        // the attacker's visible direction. This is a review signal, not proof of cheating.
+        if (getConfig().getBoolean("checks.combat.killaura.enabled", true)) {
+            Location eye = attacker.getEyeLocation();
+            BoundingBox targetBox = victim.getBoundingBox();
+            double targetX = (targetBox.getMinX() + targetBox.getMaxX()) / 2.0;
+            double targetY = (targetBox.getMinY() + targetBox.getMaxY()) / 2.0;
+            double targetZ = (targetBox.getMinZ() + targetBox.getMaxZ()) / 2.0;
+            org.bukkit.util.Vector toTarget = new org.bukkit.util.Vector(
+                    targetX - eye.getX(), targetY - eye.getY(), targetZ - eye.getZ());
+            if (toTarget.lengthSquared() > 0.0001) {
+                double angle = Math.toDegrees(eye.getDirection().angle(toTarget));
+                double maxAngle = getConfig().getDouble("checks.combat.killaura.max-view-angle-degrees", 82.0);
+                if (angle > maxAngle) {
+                    flag(attacker, "KillAura",
+                            String.format(Locale.US, "цель находилась под углом %.1f° от направления взгляда (порог %.1f°)",
+                                    angle, maxAngle));
+                }
+            }
+        }
+
         if (getConfig().getBoolean("checks.reach.enabled", true)) {
             // Built-in conservative reach heuristic: measure to the nearest point of the target hitbox.
             Location eye = attacker.getEyeLocation();
