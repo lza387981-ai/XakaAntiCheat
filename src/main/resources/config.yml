@@ -1,0 +1,22 @@
+# XakaAntiCheat - all detections are alerts only. No automatic bans.
+alerts:
+  notify-staff: true
+  minimum-alert-interval-seconds: 4
+
+checks:
+  reach:
+    enabled: true
+    # Conservative threshold; tune for your server's PvP setup.
+    distance: 3.45
+  autoclicker:
+    enabled: true
+    minimum-cps: 19
+    sample-window-ticks: 60
+  movement:
+    enabled: true
+    # Heuristic horizontal movement threshold; may need tuning for effects/ping.
+    max-horizontal-blocks-per-tick: 1.25
+
+gui:
+  title: "&8XakaAntiCheat &7| &fAlerts"
+  rows: 6
