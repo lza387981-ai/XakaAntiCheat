@@ -5,6 +5,8 @@ import org.bukkit.ChatColor;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.NamespacedKey;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.Command;
@@ -29,6 +31,8 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.util.*;
+import java.io.File;
+import java.io.IOException;
 
 public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private final Map<UUID, AlertCase> cases = new LinkedHashMap<>();
@@ -39,20 +43,24 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private NamespacedKey actionKey;
     private boolean alertsEnabled = true;
     private BukkitTask sampleTask;
+    private File casesFile;
+    private YamlConfiguration casesData;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        loadCases();
         caseKey = new NamespacedKey(this, "case_uuid");
         actionKey = new NamespacedKey(this, "action");
         Bukkit.getPluginManager().registerEvents(this, this);
         sampleTask = Bukkit.getScheduler().runTaskTimer(this, this::sampleCombat, 60L, 60L);
-        getLogger().info("XakaAntiCheat enabled. Automatic bans are disabled.");
+        getLogger().info("XakaAntiCheat enabled. Alerts require staff review; automatic bans are disabled.");
     }
 
     @Override
     public void onDisable() {
         if (sampleTask != null) sampleTask.cancel();
+        saveCases();
         for (UUID moderator : new ArrayList<>(following.keySet())) stopFollowing(Bukkit.getPlayer(moderator), false);
     }
 
@@ -127,7 +135,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         if (following.containsKey(viewer.getUniqueId())) {
             inv.setItem(45, item(Material.REDSTONE, "&cПрекратить слежку", List.of("&7Вернуться в прежний режим и место."), "stop"));
         }
-        inv.setItem(49, item(Material.BARRIER, "&cЗакрыть меню", null, null));
+        inv.setItem(49, item(Material.BARRIER, "&cЗакрыть меню", null, "close-menu"));
         viewer.openInventory(inv);
     }
 
@@ -147,7 +155,9 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
             skull.setDisplayName(color("&f" + alert.playerName));
             skull.setLore(List.of(color("&7Причина: &f" + alert.reason),
                     color("&7Количество сигналов: &f" + alert.count),
-                    color("&7Это сигнал для проверки, а не доказательство чита.")));
+                    color("&7Детали: &f" + alert.detail),
+                    color("&7Последний сигнал: &f" + new java.util.Date(alert.lastAlert)),
+                    color("&7Сигнал требует проверки модератором.")));
             head.setItemMeta(skull);
         }
         inv.setItem(4, head);
@@ -180,6 +190,10 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
             ItemStack clicked = event.getCurrentItem();
             if (clicked == null || !clicked.hasItemMeta()) return;
             String action = clicked.getItemMeta().getPersistentDataContainer().get(actionKey, PersistentDataType.STRING);
+            if ("close-menu".equals(action)) {
+                player.closeInventory();
+                return;
+            }
             if ("stop".equals(action)) {
                 stopFollowing(player, true);
                 player.closeInventory();
@@ -197,6 +211,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
                 case "follow" -> startFollowing(player, holder.targetId);
                 case "close" -> {
                     cases.remove(holder.targetId);
+                    saveCases();
                     player.sendMessage(color("&aДело закрыто. Игрок удалён из списка."));
                     openList(player);
                 }
@@ -259,12 +274,26 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         attackSamples.merge(attacker.getUniqueId(), 1, Integer::sum);
 
         if (getConfig().getBoolean("checks.reach.enabled", true)) {
-            double distance = attacker.getEyeLocation().distance(victim.getLocation().add(0, victim.getHeight() * 0.5, 0));
-            double limit = getConfig().getDouble("checks.reach.distance", 3.45);
-            if (distance > limit && distance < 7.0) {
-                flag(attacker, "Reach", String.format(Locale.US, "удар с расстояния %.2f (порог %.2f)", distance, limit));
+            // Measure to the nearest point of the target hitbox, not its center.
+            Location eye = attacker.getEyeLocation();
+            BoundingBox box = victim.getBoundingBox();
+            double x = clamp(eye.getX(), box.getMinX(), box.getMaxX());
+            double y = clamp(eye.getY(), box.getMinY(), box.getMaxY());
+            double z = clamp(eye.getZ(), box.getMinZ(), box.getMaxZ());
+            double distance = eye.distance(new Location(victim.getWorld(), x, y, z));
+            int ping = Math.max(0, attacker.getPing());
+            double pingAllowance = Math.min(0.65, ping / 250.0);
+            double limit = getConfig().getDouble("checks.reach.base-distance", 3.15) + pingAllowance;
+            if (distance > limit && distance < 6.0) {
+                flag(attacker, "Reach", String.format(Locale.US,
+                        "расстояние до хитбокса %.2f; допустимый порог с учётом ping: %.2f; ping %d ms",
+                        distance, limit, ping));
             }
         }
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private Player getAttacker(Entity damager) {
@@ -318,12 +347,52 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         alert.count++;
         alert.lastAlert = now;
 
+        saveCases();
         if (alertsEnabled && getConfig().getBoolean("alerts.notify-staff", true)) {
             String message = color("&8[&cXakaAC&8] &f" + player.getName()
                     + " &7подозрение: &c" + reason + " &8(" + alert.count + ")");
             for (Player staff : Bukkit.getOnlinePlayers()) {
                 if (staff.hasPermission("xakaac.mod")) staff.sendMessage(message);
             }
+        }
+    }
+
+    private void loadCases() {
+        casesFile = new File(getDataFolder(), "cases.yml");
+        if (!casesFile.exists()) return;
+        casesData = YamlConfiguration.loadConfiguration(casesFile);
+        for (String key : casesData.getKeys(false)) {
+            try {
+                UUID id = UUID.fromString(key);
+                String name = casesData.getString(key + ".name", "Unknown");
+                String reason = casesData.getString(key + ".reason", "Unknown");
+                AlertCase alert = new AlertCase(id, name, reason,
+                        casesData.getLong(key + ".last-alert", System.currentTimeMillis()));
+                alert.detail = casesData.getString(key + ".detail", "");
+                alert.count = casesData.getInt(key + ".count", 1);
+                cases.put(id, alert);
+            } catch (IllegalArgumentException ex) {
+                getLogger().warning("Skipping invalid case UUID in cases.yml: " + key);
+            }
+        }
+    }
+
+    private void saveCases() {
+        if (casesFile == null) return;
+        if (casesData == null) casesData = new YamlConfiguration();
+        casesData = new YamlConfiguration();
+        for (AlertCase alert : cases.values()) {
+            String key = alert.playerId.toString();
+            casesData.set(key + ".name", alert.playerName);
+            casesData.set(key + ".reason", alert.reason);
+            casesData.set(key + ".detail", alert.detail);
+            casesData.set(key + ".count", alert.count);
+            casesData.set(key + ".last-alert", alert.lastAlert);
+        }
+        try {
+            casesData.save(casesFile);
+        } catch (IOException ex) {
+            getLogger().severe("Could not save cases.yml: " + ex.getMessage());
         }
     }
 
