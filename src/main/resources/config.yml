@@ -6,14 +6,36 @@ alerts:
 checks:
   reach:
     enabled: true
-    # Built-in Paper hitbox-distance heuristic. Signals require moderator review.
     base-distance: 3.15
+
+  combat:
+    rapid-hits:
+      enabled: false
+      minimum-interval-ms: 85
+    multi-target:
+      enabled: false
+      window-ms: 450
+    aimbot:
+      enabled: false
+      # Requires packet-level rotation samples; reserved, not falsely advertised as active.
+    criticals:
+      enabled: false
+      # Needs server-version-specific combat context to avoid false positives.
+    knockback:
+      enabled: false
+      # Requires tracking expected velocity and exemptions.
+
+  movement:
+    speed:
+      enabled: false
+      max-blocks-per-event: 1.15
+    fly:
+      enabled: false
+      hover-events: 18
+
   autoclicker:
     enabled: false
-    # Paper hit events alone cannot reliably measure raw click CPS.
-  movement:
-    enabled: false
-    # Disabled until robust physics and knockback exemptions are implemented.
+    # Bukkit damage events cannot reliably measure raw client clicks.
 
 gui:
   title: "&8XakaAntiCheat &7| &fЖалобы"
