@@ -3,7 +3,8 @@ version: 1.0.0
 main: ru.xaka.anticheat.XakaAntiCheat
 api-version: '1.21'
 authors: [Xaka]
-description: Staff-reviewed cheat alerts and moderation tools for Paper.
+description: GrimAC-powered staff alerts and moderation tools for Paper.
+softdepend: [GrimAC]
 commands:
   aclist:
     description: Open the XakaAntiCheat alert list
