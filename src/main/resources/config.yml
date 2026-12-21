@@ -11,35 +11,39 @@ checks:
   combat:
     killaura:
       enabled: true
-      # Conservative angle threshold; moderator review required.
+      # Preliminary view-angle heuristic; moderator review required.
       max-view-angle-degrees: 82.0
     rapid-hits:
-      enabled: false
-      minimum-interval-ms: 85
+      enabled: true
+      # Heuristic only; high legitimate click rates can trigger review signals.
+      minimum-interval-ms: 75
     multi-target:
-      enabled: false
+      enabled: true
+      # A rapid target switch is a signal, not proof of cheating.
       window-ms: 450
     aimbot:
       enabled: false
-      # Requires packet-level rotation samples; reserved, not falsely advertised as active.
+      # Not implemented: requires packet-level rotation sampling.
     criticals:
       enabled: false
-      # Needs server-version-specific combat context to avoid false positives.
+      # Not implemented: requires server-version-specific combat context.
     knockback:
       enabled: false
-      # Requires tracking expected velocity and exemptions.
+      # Not implemented: requires expected-velocity tracking and exemptions.
 
   movement:
     speed:
-      enabled: false
-      max-blocks-per-event: 1.15
+      enabled: true
+      # Preliminary event-distance heuristic; review alerts manually.
+      max-blocks-per-event: 1.45
     fly:
-      enabled: false
+      enabled: true
+      # Preliminary hover heuristic; review alerts manually.
       hover-events: 18
 
   autoclicker:
     enabled: false
-    # Bukkit damage events cannot reliably measure raw client clicks.
+    # Not implemented: Bukkit damage events cannot measure raw client clicks.
 
 gui:
   title: "&8XakaAntiCheat &7| &fЖалобы"
