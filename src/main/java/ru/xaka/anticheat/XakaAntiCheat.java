@@ -37,6 +37,8 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private final Map<UUID, AlertCase> cases = new LinkedHashMap<>();
     private final Map<UUID, FollowSession> following = new HashMap<>();
     private final Map<UUID, Long> lastAlert = new HashMap<>();
+    private final Map<UUID, CombatSample> combatSamples = new HashMap<>();
+    private final Map<UUID, MoveSample> moveSamples = new HashMap<>();
     private NamespacedKey caseKey;
     private NamespacedKey actionKey;
     private boolean alertsEnabled = true;
@@ -254,6 +256,9 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         Player quitter = event.getPlayer();
         stopFollowing(quitter, false);
+        combatSamples.remove(quitter.getUniqueId());
+        moveSamples.remove(quitter.getUniqueId());
+        lastAlert.remove(quitter.getUniqueId());
         for (Map.Entry<UUID, FollowSession> entry : new ArrayList<>(following.entrySet())) {
             Player moderator = Bukkit.getPlayer(entry.getKey());
             if (moderator != null && moderator.getSpectatorTarget() != null
@@ -267,6 +272,23 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     public void onDamage(EntityDamageByEntityEvent event) {
         Player attacker = getAttacker(event.getDamager());
         if (attacker == null || !(event.getEntity() instanceof Player victim)) return;
+        long now = System.currentTimeMillis();
+        CombatSample previous = combatSamples.get(attacker.getUniqueId());
+        if (getConfig().getBoolean("checks.combat.rapid-hits.enabled", false)) {
+            long minInterval = getConfig().getLong("checks.combat.rapid-hits.minimum-interval-ms", 85L);
+            if (previous != null && now - previous.lastHit < minInterval) {
+                flag(attacker, "RapidHits", "интервал между ударами " + (now - previous.lastHit) + " ms");
+            }
+        }
+        if (getConfig().getBoolean("checks.combat.multi-target.enabled", false)) {
+            long window = getConfig().getLong("checks.combat.multi-target.window-ms", 450L);
+            if (previous != null && now - previous.lastHit <= window
+                    && !previous.lastTarget.equals(victim.getUniqueId())) {
+                flag(attacker, "MultiTarget", "быстрое переключение между целями в бою");
+            }
+        }
+        combatSamples.put(attacker.getUniqueId(), new CombatSample(now, victim.getUniqueId()));
+
         if (getConfig().getBoolean("checks.reach.enabled", true)) {
             // Built-in conservative reach heuristic: measure to the nearest point of the target hitbox.
             Location eye = attacker.getEyeLocation();
@@ -304,12 +326,30 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
                 || player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) return;
         if (event.getTo() == null || event.getFrom().getWorld() != event.getTo().getWorld()) return;
         if (player.hasPotionEffect(PotionEffectType.SPEED)) return;
+        long now = System.currentTimeMillis();
         double dx = event.getTo().getX() - event.getFrom().getX();
         double dz = event.getTo().getZ() - event.getFrom().getZ();
+        double dy = event.getTo().getY() - event.getFrom().getY();
         double horizontal = Math.sqrt(dx * dx + dz * dz);
-        double limit = getConfig().getDouble("checks.movement.max-horizontal-blocks-per-tick", 1.25);
-        if (horizontal > limit) {
-            flag(player, "Movement", String.format(Locale.US, "аномальное горизонтальное перемещение %.2f блока за тик", horizontal));
+        MoveSample previous = moveSamples.get(player.getUniqueId());
+        if (getConfig().getBoolean("checks.movement.speed.enabled", false)
+                && horizontal > getConfig().getDouble("checks.movement.speed.max-blocks-per-event", 1.15)
+                && !player.hasPotionEffect(PotionEffectType.SPEED)) {
+            flag(player, "Speed", String.format(Locale.US,
+                    "перемещение %.2f блока за событие движения", horizontal));
+        }
+        if (getConfig().getBoolean("checks.movement.fly.enabled", false)
+                && previous != null && now - previous.time < 2500L
+                && Math.abs(dy) < 0.015 && horizontal < 0.08
+                && !player.isOnGround() && player.getFallDistance() < 0.1f
+                && !player.hasPotionEffect(PotionEffectType.LEVITATION)
+                && !player.hasPotionEffect(PotionEffectType.SLOW_FALLING)) {
+            if (previous.hoverTicks >= getConfig().getInt("checks.movement.fly.hover-events", 18)) {
+                flag(player, "Fly", "длительное зависание в воздухе без штатного полёта");
+            }
+            moveSamples.put(player.getUniqueId(), new MoveSample(now, previous.hoverTicks + 1));
+        } else {
+            moveSamples.put(player.getUniqueId(), new MoveSample(now, 0));
         }
     }
 
@@ -401,6 +441,8 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     }
 
     private record FollowSession(GameMode gameMode, Location location) {}
+    private record CombatSample(long lastHit, UUID lastTarget) {}
+    private record MoveSample(long time, int hoverTicks) {}
 
     private static final class ListHolder implements InventoryHolder {
         @Override public Inventory getInventory() { return null; }
