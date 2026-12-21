@@ -28,7 +28,6 @@ import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffectType;
-import org.bukkit.scheduler.BukkitTask;
 
 import java.util.*;
 import java.io.File;
@@ -38,11 +37,9 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private final Map<UUID, AlertCase> cases = new LinkedHashMap<>();
     private final Map<UUID, FollowSession> following = new HashMap<>();
     private final Map<UUID, Long> lastAlert = new HashMap<>();
-    private final Map<UUID, Integer> attackSamples = new HashMap<>();
     private NamespacedKey caseKey;
     private NamespacedKey actionKey;
     private boolean alertsEnabled = true;
-    private BukkitTask sampleTask;
     private File casesFile;
     private YamlConfiguration casesData;
 
@@ -53,13 +50,11 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         caseKey = new NamespacedKey(this, "case_uuid");
         actionKey = new NamespacedKey(this, "action");
         Bukkit.getPluginManager().registerEvents(this, this);
-        sampleTask = Bukkit.getScheduler().runTaskTimer(this, this::sampleCombat, 60L, 60L);
         getLogger().info("XakaAntiCheat enabled. Alerts require staff review; automatic bans are disabled.");
     }
 
     @Override
     public void onDisable() {
-        if (sampleTask != null) sampleTask.cancel();
         saveCases();
         for (UUID moderator : new ArrayList<>(following.keySet())) stopFollowing(Bukkit.getPlayer(moderator), false);
     }
@@ -271,8 +266,6 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     public void onDamage(EntityDamageByEntityEvent event) {
         Player attacker = getAttacker(event.getDamager());
         if (attacker == null || !(event.getEntity() instanceof Player victim)) return;
-        attackSamples.merge(attacker.getUniqueId(), 1, Integer::sum);
-
         if (getConfig().getBoolean("checks.reach.enabled", true)) {
             // Measure to the nearest point of the target hitbox, not its center.
             Location eye = attacker.getEyeLocation();
@@ -300,19 +293,6 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         if (damager instanceof Player player) return player;
         if (damager instanceof Projectile projectile && projectile.getShooter() instanceof Player player) return player;
         return null;
-    }
-
-    private void sampleCombat() {
-        int windowSeconds = Math.max(1, getConfig().getInt("checks.autoclicker.sample-window-ticks", 60) / 20);
-        int threshold = getConfig().getInt("checks.autoclicker.minimum-cps", 19) * windowSeconds;
-        for (Map.Entry<UUID, Integer> entry : new HashMap<>(attackSamples).entrySet()) {
-            Player player = Bukkit.getPlayer(entry.getKey());
-            if (player != null && getConfig().getBoolean("checks.autoclicker.enabled", true)
-                    && entry.getValue() >= threshold) {
-                flag(player, "AutoClicker", "очень высокая частота успешных попаданий за окно наблюдения");
-            }
-        }
-        attackSamples.clear();
     }
 
     @EventHandler
