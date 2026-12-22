@@ -312,7 +312,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         Player attacker = getAttacker(event.getDamager());
         if (attacker == null || !(event.getEntity() instanceof Player victim)) return;
         long now = System.currentTimeMillis();
-        Long swingAt = lastSwingTimes.get(attacker.getUniqueId());
+        Long swingAt = lastSwingTimes.remove(attacker.getUniqueId());
         if (getConfig().getBoolean("checks.combat.triggerbot.enabled", true) && swingAt != null) {
             long latency = now - swingAt;
             if (latency >= 0 && latency <= getConfig().getLong("checks.combat.triggerbot.maximum-swing-hit-ms", 90L)) {
@@ -331,6 +331,8 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
                 } else {
                     triggerBotCounts.compute(attacker.getUniqueId(), (id, count) -> count == null ? 0 : Math.max(0, count - 1));
                 }
+            } else {
+                triggerBotCounts.compute(attacker.getUniqueId(), (id, count) -> count == null ? 0 : Math.max(0, count - 1));
             }
         }
         CombatSample previous = combatSamples.get(attacker.getUniqueId());
@@ -419,9 +421,9 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     @EventHandler
     public void onArmSwing(PlayerAnimationEvent event) {
         Player player = event.getPlayer();
-        if (!getConfig().getBoolean("checks.autoclicker.enabled", true)) return;
         long now = System.currentTimeMillis();
         lastSwingTimes.put(player.getUniqueId(), now);
+        if (!getConfig().getBoolean("checks.autoclicker.enabled", true)) return;
         Deque<Long> swings = swingSamples.computeIfAbsent(player.getUniqueId(), id -> new ArrayDeque<>());
         swings.addLast(now);
         while (swings.size() > 25) swings.removeFirst();
