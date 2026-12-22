@@ -430,8 +430,11 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     @EventHandler
     public void onDamage(EntityDamageByEntityEvent event) {
         Player attacker = getAttacker(event.getDamager());
+        if (attacker != null && activeChecks.containsKey(attacker.getUniqueId())) {
+            event.setCancelled(true);
+            return;
+        }
         if (attacker == null || !(event.getEntity() instanceof Player victim)) return;
-        if (activeChecks.containsKey(attacker.getUniqueId())) { event.setCancelled(true); return; }
         long now = System.currentTimeMillis();
         Long swingAt = lastSwingTimes.remove(attacker.getUniqueId());
         if (getConfig().getBoolean("checks.combat.triggerbot.enabled", true) && swingAt != null) {
