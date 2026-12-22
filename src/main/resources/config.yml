@@ -3,6 +3,12 @@ alerts:
   notify-staff: true
   minimum-alert-interval-seconds: 4
 
+enforcement:
+  # Cancel only extreme, server-verifiable melee anomalies; never punish automatically.
+  cancel-extreme-attacks: true
+  cancel-reach: 4.10
+  cancel-hitbox-angle: 120.0
+
 checks:
   reach:
     enabled: true
