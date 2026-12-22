@@ -9,6 +9,18 @@ commands:
     description: Open the XakaAntiCheat alert list
     usage: /acList
     permission: xakaac.mod
+  checkspawn:
+    description: Save the moderator check location
+    usage: /checkspawn
+    permission: xakaac.mod
+  check:
+    description: Call a player for a moderator check
+    usage: /check <player>
+    permission: xakaac.mod
+  uncheck:
+    description: Finish a player check and return them
+    usage: /uncheck <player>
+    permission: xakaac.mod
   ac:
     description: XakaAntiCheat administration
     usage: /ac <reload|alerts>
