@@ -640,6 +640,93 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     }
 
 
+    // During an active check, the player may only use chat and /msg.
+    @EventHandler
+    public void onCheckMove(PlayerMoveEvent event) {
+        if (!activeChecks.containsKey(event.getPlayer().getUniqueId()) || event.getTo() == null) return;
+        Location from = event.getFrom();
+        Location to = event.getTo();
+        if (from.getX() != to.getX() || from.getY() != to.getY() || from.getZ() != to.getZ()) {
+            event.setTo(new Location(from.getWorld(), from.getX(), from.getY(), from.getZ(),
+                    to.getYaw(), to.getPitch()));
+        }
+    }
+
+    @EventHandler
+    public void onCheckCommand(PlayerCommandPreprocessEvent event) {
+        if (!activeChecks.containsKey(event.getPlayer().getUniqueId())) return;
+        String commandLine = event.getMessage().trim();
+        String commandName = commandLine.startsWith("/") ? commandLine.substring(1).split("\\s+", 2)[0] : "";
+        if (commandName.contains(":")) commandName = commandName.substring(commandName.indexOf(':') + 1);
+        if (!commandName.equalsIgnoreCase("msg")) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage(color("&cВо время проверки доступны только чат и /msg."));
+        }
+    }
+
+    @EventHandler
+    public void onCheckInteract(PlayerInteractEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckInteractEntity(PlayerInteractEntityEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckDrop(PlayerDropItemEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckHeld(PlayerItemHeldEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckSwap(PlayerSwapHandItemsEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckInventoryOpen(InventoryOpenEvent event) {
+        if (event.getPlayer() instanceof Player player && activeChecks.containsKey(player.getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onCheckInventoryClick(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player && activeChecks.containsKey(player.getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onCheckInventoryDrag(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player && activeChecks.containsKey(player.getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onCheckBlockBreak(BlockBreakEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckBlockPlace(BlockPlaceEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckPickup(EntityPickupItemEvent event) {
+        if (event.getEntity() instanceof Player player && activeChecks.containsKey(player.getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
     @EventHandler
     public void onMove(PlayerMoveEvent event) {
         Player player = event.getPlayer();
