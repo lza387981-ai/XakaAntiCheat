@@ -39,6 +39,9 @@ import java.io.IOException;
 public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private final Map<UUID, AlertCase> cases = new LinkedHashMap<>();
     private final Map<UUID, FollowSession> following = new HashMap<>();
+    private final Map<UUID, Integer> followTasks = new HashMap<>();
+    private final Map<UUID, Long> lastSwingTimes = new HashMap<>();
+    private final Map<UUID, Integer> triggerBotCounts = new HashMap<>();
     private final Map<UUID, Long> lastAlert = new HashMap<>();
     private final Map<UUID, CombatSample> combatSamples = new HashMap<>();
     private final Map<UUID, MoveSample> moveSamples = new HashMap<>();
@@ -239,16 +242,38 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         }
         stopFollowing(moderator, false);
         following.put(moderator.getUniqueId(),
-                new FollowSession(moderator.getGameMode(), moderator.getLocation().clone()));
+                new FollowSession(moderator.getGameMode(), moderator.getLocation().clone(), targetId));
         moderator.closeInventory();
         moderator.setGameMode(GameMode.SPECTATOR);
-        moderator.setSpectatorTarget(target);
+        moderator.setSpectatorTarget(null);
+        updateSpectatorCamera(moderator, target);
+        int taskId = Bukkit.getScheduler().scheduleSyncRepeatingTask(this, () -> {
+            Player staff = Bukkit.getPlayer(moderator.getUniqueId());
+            Player suspect = Bukkit.getPlayer(targetId);
+            if (staff == null || suspect == null || !staff.isOnline() || !suspect.isOnline()) {
+                if (staff != null) stopFollowing(staff, true);
+                return;
+            }
+            updateSpectatorCamera(staff, suspect);
+        }, 1L, 1L);
+        followTasks.put(moderator.getUniqueId(), taskId);
         moderator.sendMessage(color("&aСлежка за &f" + target.getName()
-                + "&a начата. Открой &e/acList &aи нажми «Прекратить слежку» либо введи &e/ac stop&a."));
+                + "&a начата: камера находится рядом и немного позади игрока. &e/ac stop &a— выйти."));
+    }
+
+    private void updateSpectatorCamera(Player moderator, Player target) {
+        Location targetLocation = target.getLocation();
+        Vector behind = targetLocation.getDirection().setY(0).normalize().multiply(-2.6);
+        if (behind.lengthSquared() < 0.001) behind = new Vector(0, 0, -2.6);
+        Location camera = targetLocation.clone().add(behind).add(0, 1.25, 0);
+        camera.setDirection(target.getEyeLocation().toVector().subtract(camera.toVector()));
+        moderator.teleport(camera);
     }
 
     private void stopFollowing(Player moderator, boolean notify) {
         if (moderator == null) return;
+        Integer taskId = followTasks.remove(moderator.getUniqueId());
+        if (taskId != null) Bukkit.getScheduler().cancelTask(taskId);
         FollowSession session = following.remove(moderator.getUniqueId());
         if (session == null) {
             if (notify) moderator.sendMessage(color("&eВы сейчас ни за кем не следите."));
@@ -272,10 +297,11 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         recentPlayerHits.remove(quitter.getUniqueId());
         lowKnockbackResponses.remove(quitter.getUniqueId());
         lastAlert.remove(quitter.getUniqueId());
+        lastSwingTimes.remove(quitter.getUniqueId());
+        triggerBotCounts.remove(quitter.getUniqueId());
         for (Map.Entry<UUID, FollowSession> entry : new ArrayList<>(following.entrySet())) {
             Player moderator = Bukkit.getPlayer(entry.getKey());
-            if (moderator != null && moderator.getSpectatorTarget() != null
-                    && moderator.getSpectatorTarget().getUniqueId().equals(quitter.getUniqueId())) {
+            if (moderator != null && entry.getValue().targetId.equals(quitter.getUniqueId())) {
                 stopFollowing(moderator, true);
             }
         }
@@ -286,6 +312,27 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         Player attacker = getAttacker(event.getDamager());
         if (attacker == null || !(event.getEntity() instanceof Player victim)) return;
         long now = System.currentTimeMillis();
+        Long swingAt = lastSwingTimes.get(attacker.getUniqueId());
+        if (getConfig().getBoolean("checks.combat.triggerbot.enabled", true) && swingAt != null) {
+            long latency = now - swingAt;
+            if (latency >= 0 && latency <= getConfig().getLong("checks.combat.triggerbot.maximum-swing-hit-ms", 90L)) {
+                Location eye = attacker.getEyeLocation();
+                Vector toVictim = victim.getBoundingBox().getCenter().subtract(eye.toVector());
+                double angle = toVictim.lengthSquared() < 0.0001 ? 180.0
+                        : Math.toDegrees(eye.getDirection().angle(toVictim));
+                if (angle <= getConfig().getDouble("checks.combat.triggerbot.maximum-target-angle-degrees", 4.0)) {
+                    int count = triggerBotCounts.merge(attacker.getUniqueId(), 1, Integer::sum);
+                    int required = getConfig().getInt("checks.combat.triggerbot.required-fast-hits", 6);
+                    if (count >= required) {
+                        flag(attacker, "TriggerBot", "повторяющиеся удары через " + latency
+                                + " ms после взмаха; угол до цели " + String.format(Locale.US, "%.2f°", angle));
+                        triggerBotCounts.put(attacker.getUniqueId(), 0);
+                    }
+                } else {
+                    triggerBotCounts.compute(attacker.getUniqueId(), (id, count) -> count == null ? 0 : Math.max(0, count - 1));
+                }
+            }
+        }
         CombatSample previous = combatSamples.get(attacker.getUniqueId());
         if (getConfig().getBoolean("checks.combat.rapid-hits.enabled", false)) {
             long minInterval = getConfig().getLong("checks.combat.rapid-hits.minimum-interval-ms", 85L);
@@ -374,6 +421,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         Player player = event.getPlayer();
         if (!getConfig().getBoolean("checks.autoclicker.enabled", true)) return;
         long now = System.currentTimeMillis();
+        lastSwingTimes.put(player.getUniqueId(), now);
         Deque<Long> swings = swingSamples.computeIfAbsent(player.getUniqueId(), id -> new ArrayDeque<>());
         swings.addLast(now);
         while (swings.size() > 25) swings.removeFirst();
@@ -580,7 +628,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         }
     }
 
-    private record FollowSession(GameMode gameMode, Location location) {}
+    private record FollowSession(GameMode gameMode, Location location, UUID targetId) {}
     private record CombatSample(long lastHit, UUID lastTarget) {}
     private record MoveSample(long time, int hoverTicks) {}
     private record RotationSample(long time, float yawDelta, float pitchDelta) {}
