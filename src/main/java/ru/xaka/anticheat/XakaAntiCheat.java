@@ -435,6 +435,41 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
             return;
         }
         if (attacker == null || !(event.getEntity() instanceof Player victim)) return;
+
+        // Server-side mitigation: cancel only clearly implausible melee hits.
+        // The server cannot switch off a client's cheat software; it can reject invalid actions.
+        if (getConfig().getBoolean("enforcement.cancel-extreme-attacks", true)) {
+            Location eye = attacker.getEyeLocation();
+            BoundingBox box = victim.getBoundingBox();
+            double hitX = clamp(eye.getX(), box.getMinX(), box.getMaxX());
+            double hitY = clamp(eye.getY(), box.getMinY(), box.getMaxY());
+            double hitZ = clamp(eye.getZ(), box.getMinZ(), box.getMaxZ());
+            Vector nearestHitboxPoint = new Vector(hitX, hitY, hitZ);
+            Vector toHitbox = nearestHitboxPoint.clone().subtract(eye.toVector());
+            double angle = toHitbox.lengthSquared() < 0.0001 ? 0.0
+                    : Math.toDegrees(eye.getDirection().angle(toHitbox));
+            int ping = Math.max(0, attacker.getPing());
+            double pingAllowance = Math.min(0.65, ping / 250.0);
+            double distance = eye.toVector().distance(nearestHitboxPoint);
+            double cancelReach = getConfig().getDouble("enforcement.cancel-reach", 4.10) + pingAllowance;
+            double cancelAngle = getConfig().getDouble("enforcement.cancel-hitbox-angle", 120.0);
+
+            if (angle > cancelAngle) {
+                event.setCancelled(true);
+                flag(attacker, "Hitbox/BackHit",
+                        String.format(Locale.US, "атака вне направления взгляда: %.1f° (порог %.1f°)",
+                                angle, cancelAngle));
+                return;
+            }
+            if (distance > cancelReach) {
+                event.setCancelled(true);
+                flag(attacker, "Reach/Cancel",
+                        String.format(Locale.US, "сервер отменил удар: %.2f блока до хитбокса (лимит %.2f, ping %d ms)",
+                                distance, cancelReach, ping));
+                return;
+            }
+        }
+
         long now = System.currentTimeMillis();
         Long swingAt = lastSwingTimes.remove(attacker.getUniqueId());
         if (getConfig().getBoolean("checks.combat.triggerbot.enabled", true) && swingAt != null) {
