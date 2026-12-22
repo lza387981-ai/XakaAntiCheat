@@ -49,6 +49,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private final Map<UUID, RotationSample> rotationSamples = new HashMap<>();
     private final Map<UUID, Integer> aimSnapCounts = new HashMap<>();
     private final Map<UUID, Long> recentPlayerHits = new HashMap<>();
+    private final Map<UUID, CheckSession> activeChecks = new HashMap<>();
     private final Map<UUID, Integer> lowKnockbackResponses = new HashMap<>();
     private NamespacedKey caseKey;
     private NamespacedKey actionKey;
@@ -75,6 +76,105 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+
+        if (command.getName().equalsIgnoreCase("checkspawn")) {
+            if (!(sender instanceof Player moderator)) {
+                sender.sendMessage("Эту команду можно использовать только в игре.");
+                return true;
+            }
+            if (!moderator.hasPermission("xakaac.mod")) {
+                moderator.sendMessage(color("&cНедостаточно прав."));
+                return true;
+            }
+            getConfig().set("check-spawn", moderator.getLocation());
+            saveConfig();
+            moderator.sendMessage(color("&aТочка проверки сохранена на вашей текущей позиции."));
+            return true;
+        }
+
+        if (command.getName().equalsIgnoreCase("check")) {
+            if (!(sender instanceof Player moderator)) {
+                sender.sendMessage("Эту команду можно использовать только в игре.");
+                return true;
+            }
+            if (!moderator.hasPermission("xakaac.mod")) {
+                moderator.sendMessage(color("&cНедостаточно прав."));
+                return true;
+            }
+            if (args.length != 1) {
+                moderator.sendMessage(color("&eИспользование: /check <ник>"));
+                return true;
+            }
+            Location spawn = getConfig().getLocation("check-spawn");
+            if (spawn == null || spawn.getWorld() == null) {
+                moderator.sendMessage(color("&cТочка не установлена. Сначала используйте /checkspawn."));
+                return true;
+            }
+            Player target = Bukkit.getPlayerExact(args[0]);
+            if (target == null) {
+                moderator.sendMessage(color("&cИгрок не найден или не в сети."));
+                return true;
+            }
+            if (target.getUniqueId().equals(moderator.getUniqueId())) {
+                moderator.sendMessage(color("&cНельзя вызвать на проверку самого себя."));
+                return true;
+            }
+            if (activeChecks.containsKey(target.getUniqueId())) {
+                moderator.sendMessage(color("&cЭтот игрок уже проходит проверку."));
+                return true;
+            }
+            String code = String.format(Locale.ROOT, "%06d", new java.security.SecureRandom().nextInt(1_000_000));
+            activeChecks.put(target.getUniqueId(), new CheckSession(moderator.getUniqueId(),
+                    moderator.getName(), target.getLocation().clone(), code));
+            target.teleport(spawn);
+            target.sendTitle(color("&cПРОВЕРКА"), color("&fМодератор: &e" + moderator.getName()), 10, 100, 20);
+            target.sendMessage(color("&8&m--------------------------------"));
+            target.sendMessage(color("&cВы вызваны на проверку читов."));
+            target.sendMessage(color("&7Модератор: &f" + moderator.getName()));
+            target.sendMessage(color("&eКод проверки: &6" + code));
+            target.sendMessage(color("&7Отправьте модератору этот код личным сообщением:"));
+            target.sendMessage(color("&f/msg " + moderator.getName() + " " + code));
+            target.sendMessage(color("&cНе сообщайте пароли и коды удалённого доступа к устройству."));
+            target.sendMessage(color("&8&m--------------------------------"));
+            moderator.sendMessage(color("&aИгрок &f" + target.getName() + " &aвызван на проверку. Код: &e" + code));
+            return true;
+        }
+
+        if (command.getName().equalsIgnoreCase("uncheck")) {
+            if (!(sender instanceof Player moderator)) {
+                sender.sendMessage("Эту команду можно использовать только в игре.");
+                return true;
+            }
+            if (!moderator.hasPermission("xakaac.mod")) {
+                moderator.sendMessage(color("&cНедостаточно прав."));
+                return true;
+            }
+            if (args.length != 1) {
+                moderator.sendMessage(color("&eИспользование: /uncheck <ник>"));
+                return true;
+            }
+            Player target = Bukkit.getPlayerExact(args[0]);
+            if (target == null) {
+                moderator.sendMessage(color("&cИгрок не найден или не в сети."));
+                return true;
+            }
+            CheckSession session = activeChecks.get(target.getUniqueId());
+            if (session == null) {
+                moderator.sendMessage(color("&cЭтот игрок сейчас не проходит проверку."));
+                return true;
+            }
+            if (!session.moderatorId.equals(moderator.getUniqueId()) && !moderator.hasPermission("xakaac.admin")) {
+                moderator.sendMessage(color("&cЗавершить проверку может вызвавший модератор или администратор."));
+                return true;
+            }
+            activeChecks.remove(target.getUniqueId());
+            if (session.returnLocation.getWorld() != null) target.teleport(session.returnLocation);
+            target.sendTitle(color("&aПРОВЕРКА ЗАВЕРШЕНА"), color("&fВы можете продолжить игру."), 10, 60, 20);
+            target.sendMessage(color("&aПроверка завершена. Вы возвращены на прежнее место."));
+            moderator.sendMessage(color("&aПроверка игрока &f" + target.getName() + " &aзавершена."));
+            return true;
+        }
+
         if (command.getName().equalsIgnoreCase("aclist")) {
             if (!(sender instanceof Player player)) {
                 sender.sendMessage("This command can only be used in-game.");
@@ -289,6 +389,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         Player quitter = event.getPlayer();
         stopFollowing(quitter, false);
+        activeChecks.remove(quitter.getUniqueId());
         combatSamples.remove(quitter.getUniqueId());
         moveSamples.remove(quitter.getUniqueId());
         swingSamples.remove(quitter.getUniqueId());
@@ -631,6 +732,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     }
 
     private record FollowSession(GameMode gameMode, Location location, UUID targetId) {}
+    private record CheckSession(UUID moderatorId, String moderatorName, Location returnLocation, String code) {}
     private record CombatSample(long lastHit, UUID lastTarget) {}
     private record MoveSample(long time, int hoverTicks) {}
     private record RotationSample(long time, float yawDelta, float pitchDelta) {}
