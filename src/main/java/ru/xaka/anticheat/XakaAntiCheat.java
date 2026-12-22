@@ -15,6 +15,18 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerItemHeldEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -50,6 +62,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     private final Map<UUID, Integer> aimSnapCounts = new HashMap<>();
     private final Map<UUID, Long> recentPlayerHits = new HashMap<>();
     private final Map<UUID, CheckSession> activeChecks = new HashMap<>();
+    private final Map<UUID, Boolean> previousInvulnerable = new HashMap<>();
     private final Map<UUID, Integer> lowKnockbackResponses = new HashMap<>();
     private NamespacedKey caseKey;
     private NamespacedKey actionKey;
@@ -126,6 +139,9 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
             String code = String.format(Locale.ROOT, "%06d", new java.security.SecureRandom().nextInt(1_000_000));
             activeChecks.put(target.getUniqueId(), new CheckSession(moderator.getUniqueId(),
                     moderator.getName(), target.getLocation().clone(), code));
+            previousInvulnerable.put(target.getUniqueId(), target.isInvulnerable());
+            target.setInvulnerable(true);
+            target.closeInventory();
             target.teleport(spawn);
             target.sendTitle(color("&cПРОВЕРКА"), color("&fМодератор: &e" + moderator.getName()), 10, 100, 20);
             target.sendMessage(color("&8&m--------------------------------"));
@@ -168,6 +184,8 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
                 return true;
             }
             activeChecks.remove(target.getUniqueId());
+            target.setInvulnerable(previousInvulnerable.getOrDefault(target.getUniqueId(), false));
+            previousInvulnerable.remove(target.getUniqueId());
             if (session.returnLocation.getWorld() != null) target.teleport(session.returnLocation);
             target.sendTitle(color("&aПРОВЕРКА ЗАВЕРШЕНА"), color("&fВы можете продолжить игру."), 10, 60, 20);
             target.sendMessage(color("&aПроверка завершена. Вы возвращены на прежнее место."));
@@ -390,6 +408,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         Player quitter = event.getPlayer();
         stopFollowing(quitter, false);
         activeChecks.remove(quitter.getUniqueId());
+        previousInvulnerable.remove(quitter.getUniqueId());
         combatSamples.remove(quitter.getUniqueId());
         moveSamples.remove(quitter.getUniqueId());
         swingSamples.remove(quitter.getUniqueId());
@@ -412,6 +431,7 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
     public void onDamage(EntityDamageByEntityEvent event) {
         Player attacker = getAttacker(event.getDamager());
         if (attacker == null || !(event.getEntity() instanceof Player victim)) return;
+        if (activeChecks.containsKey(attacker.getUniqueId())) { event.setCancelled(true); return; }
         long now = System.currentTimeMillis();
         Long swingAt = lastSwingTimes.remove(attacker.getUniqueId());
         if (getConfig().getBoolean("checks.combat.triggerbot.enabled", true) && swingAt != null) {
@@ -600,6 +620,103 @@ public final class XakaAntiCheat extends JavaPlugin implements Listener {
         if (damager instanceof Player player) return player;
         if (damager instanceof Projectile projectile && projectile.getShooter() instanceof Player player) return player;
         return null;
+    }
+
+
+    @EventHandler
+    public void onCheckCommand(PlayerCommandPreprocessEvent event) {
+        Player player = event.getPlayer();
+        CheckSession session = activeChecks.get(player.getUniqueId());
+        if (session == null) return;
+        String[] parts = event.getMessage().trim().split("\\s+");
+        String commandName = parts[0].substring(1);
+        if (commandName.contains(":")) commandName = commandName.substring(commandName.indexOf(':') + 1);
+        if (!commandName.equalsIgnoreCase("msg") || parts.length != 3
+                || !parts[1].equalsIgnoreCase(session.moderatorName)
+                || !parts[2].equals(session.code)) {
+            event.setCancelled(true);
+            player.sendMessage(color("&cВо время проверки разрешено только: &f/msg "
+                    + session.moderatorName + " " + session.code));
+            return;
+        }
+        event.setCancelled(true);
+        Player moderator = Bukkit.getPlayer(session.moderatorId);
+        if (moderator != null) moderator.sendMessage(color("&a[ПРОВЕРКА] &f" + player.getName()
+                + " &7подтвердил код: &e" + session.code));
+        player.sendMessage(color("&aКод отправлен модератору. Ожидайте завершения проверки."));
+    }
+
+    @EventHandler
+    public void onCheckChat(AsyncPlayerChatEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckMove(PlayerMoveEvent event) {
+        if (!activeChecks.containsKey(event.getPlayer().getUniqueId()) || event.getTo() == null) return;
+        if (event.getFrom().getX() != event.getTo().getX()
+                || event.getFrom().getY() != event.getTo().getY()
+                || event.getFrom().getZ() != event.getTo().getZ()) {
+            Location locked = event.getFrom().clone();
+            locked.setYaw(event.getTo().getYaw());
+            locked.setPitch(event.getTo().getPitch());
+            event.setTo(locked);
+        }
+    }
+
+    @EventHandler
+    public void onCheckBreak(BlockBreakEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckPlace(BlockPlaceEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckInteract(PlayerInteractEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckInteractEntity(PlayerInteractEntityEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckDrop(PlayerDropItemEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckPickup(EntityPickupItemEvent event) {
+        if (event.getEntity() instanceof Player player && activeChecks.containsKey(player.getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckInventoryOpen(InventoryOpenEvent event) {
+        if (event.getPlayer() instanceof Player player && activeChecks.containsKey(player.getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckInventoryClick(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player && activeChecks.containsKey(player.getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckInventoryDrag(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player && activeChecks.containsKey(player.getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckSwapHands(PlayerSwapHandItemsEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onCheckHotbar(PlayerItemHeldEvent event) {
+        if (activeChecks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
     }
 
     @EventHandler
