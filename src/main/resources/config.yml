@@ -12,6 +12,11 @@ checks:
     killaura:
       enabled: true
       max-view-angle-degrees: 82.0
+    triggerbot:
+      enabled: true
+      maximum-swing-hit-ms: 70
+      maximum-target-angle-degrees: 3.5
+      required-fast-hits: 8
     rapid-hits:
       enabled: true
       minimum-interval-ms: 75
